@@ -16,8 +16,8 @@ set -e
 #               GPUS="2 3" / GPUS="2,3" / GPUS="cuda:2 cuda:3" 三者等价
 #   INPUT_SIZE  默认 448（与 ours full_canvas=448 统一）
 #   DATA_ROOT   默认 <root>/.datasets/intraoral（挂载点缺失时回退 intraoral1）
-#   SPLIT_JSON  默认 .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json
-#   OUTPUT_DIR  默认 baselines/Swin-MAE/exp/swin_mae_dental_small_448_no_odontify
+#   SPLIT_JSON  默认 .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json
+#   OUTPUT_DIR  默认 baselines/Swin-MAE/exp/swin_mae_dental_small_448_own_aidc_metadent
 #   INIT_CKPT   默认 .checkpoints/intraoral/swin_small_patch4_window7_224_22k.pth
 #   MASTER_PORT 默认 29532（torchrun 默认 29500 常被其它任务占用）
 #
@@ -42,7 +42,7 @@ set -e
 # 前置（一次性，约 40s；已存在则不会覆盖）:
 #   python datasets/split.py --data_root .datasets/intraoral --exclude_dirs odontify \
 #       --seed 0 --test_ratio 0.2 \
-#       --split_json .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json
+#       --split_json .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json
 #   预期: sample_ids_total=2909 / annotation_json_total=11642 / annotation_json_excluded=891
 #         train 2327 case (9317 json) / test 582 case (2325 json)
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
@@ -94,7 +94,7 @@ INPUT_SIZE="${INPUT_SIZE:-448}"
 # 数据根目录兼容：优先 .datasets/intraoral，找不到（挂载点缺失 / 符号链接失效）时
 # 回退到 .datasets/intraoral1。显式设置 DATA_ROOT / SPLIT_JSON 时以环境变量为准，不回退。
 resolve_dental_path() {
-    # $1 = 相对 .datasets 层名的后缀（"" 或 "/train_test_seed0_test0p2_no_odontify.json"）
+    # $1 = 相对 .datasets 层名的后缀（"" 或 "/train_test_seed0_test0p2_own_aidc_metadent.json"）
     for ROOT_NAME in intraoral intraoral1; do
         if [ -e "${WORKSPACE_ROOT}/.datasets/${ROOT_NAME}$1" ]; then
             printf '%s\n' "${WORKSPACE_ROOT}/.datasets/${ROOT_NAME}$1"
@@ -105,19 +105,21 @@ resolve_dental_path() {
 }
 
 DATA_ROOT="${DATA_ROOT:-$(resolve_dental_path "")}"
-SPLIT_JSON="${SPLIT_JSON:-$(resolve_dental_path "/train_test_seed0_test0p2_no_odontify.json")}"
+SPLIT_JSON="${SPLIT_JSON:-$(resolve_dental_path "/train_test_seed0_test0p2_own_aidc_metadent.json")}"
 # Swin-Small + 448 + no-odontify 用独立输出目录：不覆盖常规 split 产物，
 # 也不与旧的 Swin-T 产物 exp/swin_mae_dental_448（9 个 compare manifest 的引用对象）混淆
-OUTPUT_DIR="${OUTPUT_DIR:-${SWINMAE_ROOT}/exp/swin_mae_dental_small_448_no_odontify}"
+OUTPUT_DIR="${OUTPUT_DIR:-${SWINMAE_ROOT}/exp/swin_mae_dental_small_448_own_aidc_metadent}"
 # 必须与下面的 --model swin_mae_s 成对：tiny/small 的 embed_dim 相同，错配会静默丢 block
 INIT_CKPT="${INIT_CKPT:-${WORKSPACE_ROOT}/.checkpoints/intraoral/swin_small_patch4_window7_224_22k.pth}"
+EPOCHS="${EPOCHS:-40}"
+WARMUP_EPOCHS="${WARMUP_EPOCHS:-4}"
 
 if [ ! -e "${SPLIT_JSON}" ]; then
     echo "[train_swin_mae_dental_no_odontify] ERROR: split 不存在: ${SPLIT_JSON}" >&2
     echo "  先生成（一次性，约 40s）:" >&2
     echo "    python datasets/split.py --data_root .datasets/intraoral --exclude_dirs odontify \\" >&2
     echo "        --seed 0 --test_ratio 0.2 \\" >&2
-    echo "        --split_json .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json" >&2
+    echo "        --split_json .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json" >&2
     exit 1
 fi
 
@@ -138,8 +140,8 @@ echo "[train_swin_mae_dental_no_odontify] MODEL=swin_mae_s (Swin-Small) INIT_CKP
 torchrun --nproc_per_node="${NUM_GPUS}" --master_port="${MASTER_PORT}" train.py \
     --input_size "${INPUT_SIZE}" \
     --batch_size 16 \
-    --epochs 50 \
-    --warmup_epochs 5 \
+    --epochs "${EPOCHS}" \
+    --warmup_epochs "${WARMUP_EPOCHS}" \
     --mask_ratio 0.75 \
     --lr 1e-4 \
     --min_lr 1e-6 \
